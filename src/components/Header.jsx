@@ -1,11 +1,12 @@
 import React from 'react';
-import { FiVolume2, FiPlus, FiFolderPlus, FiSave, FiFolder, FiX, FiSquare, FiList } from 'react-icons/fi';
+import { FiVolume2, FiPlus, FiFolderPlus, FiSave, FiFolder, FiX, FiSquare, FiList, FiFilePlus } from 'react-icons/fi';
 
 export function Header({ 
   onAddScene, 
   onImportAudio, 
   onSave, 
   onLoad, 
+  onClear,
   globalFadeTime, 
   setGlobalFadeTime,
   onFadeAll,
@@ -42,6 +43,9 @@ export function Header({
           </button>
           <button className="btn" onClick={() => document.getElementById('projInput').click()}>
             <FiFolder /> Load
+          </button>
+          <button className="btn" onClick={onClear} title="Start an empty soundboard">
+            <FiFilePlus /> Empty Board
           </button>
           <input 
             type="file" 

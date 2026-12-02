@@ -18,29 +18,51 @@ export default function App() {
   const [editingCueId, setEditingCueId] = useState(null);
 
   const [selectedMixerTrackId, setSelectedMixerTrackId] = useState(null);
-  const [isLoadingDefault, setIsLoadingDefault] = useState(true);
+  const isEmptyMode = new URLSearchParams(window.location.search).has('empty');
+  const [isLoadingDefault, setIsLoadingDefault] = useState(!isEmptyMode);
   
   const cuesRef = React.useRef(cues);
   useEffect(() => {
     cuesRef.current = cues;
   }, [cues]);
 
-  // Auto-load bundled Potiphar Ki Patni soundboard on startup
+  // Auto-load bundled show manifest on startup (unless ?empty)
   useEffect(() => {
+    if (isEmptyMode) return;
     let cancelled = false;
     const loadDefault = async () => {
       try {
-        const res = await fetch(`${import.meta.env.BASE_URL}PotipharKiPatni.zip`);
+        const res = await fetch(`${import.meta.env.BASE_URL}show/project.json`);
         if (!res.ok) return;
-        const blob = await res.blob();
-        if (cancelled) return;
-        const project = await ProjectManager.importProject(blob);
-        if (cancelled) return;
-        setCues(project.cues);
+        const metadata = await res.json();
+        if (cancelled || !metadata?.cues) return;
+
+        setCues(metadata.cues);
         const newScenes = new Set(['default']);
-        project.cues.forEach(c => c.scene && newScenes.add(c.scene));
+        metadata.cues.forEach(c => c.scene && newScenes.add(c.scene));
         setScenes(Array.from(newScenes).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })));
-        setFileMap(project.fileMap);
+        setIsLoadingDefault(false);
+
+        // Background prefetch smaller tracks (<15MB) for instant zero-lag playback
+        const seen = new Set();
+        for (const cue of metadata.cues) {
+          if (cancelled || !cue.remoteUrl || seen.has(cue.fileName)) continue;
+          seen.add(cue.fileName);
+          if (cue.fileSize && cue.fileSize > 15 * 1024 * 1024) continue;
+          try {
+            const audioRes = await fetch(`${import.meta.env.BASE_URL}${cue.remoteUrl}`);
+            if (!audioRes.ok || cancelled) continue;
+            const blob = await audioRes.blob();
+            const file = new File([blob], cue.fileName, { type: blob.type || 'audio/mpeg' });
+            setFileMap(prev => {
+              const next = new Map(prev);
+              next.set(cue.fileName, file);
+              return next;
+            });
+          } catch (err) {
+            console.warn("Background prefetch skipped:", cue.fileName, err);
+          }
+        }
       } catch (e) {
         console.error("Failed to auto-load default soundboard:", e);
       } finally {
@@ -222,7 +244,23 @@ export default function App() {
 
     let buffer = audioEngine.getBuffer(cue.fileName);
     if (!buffer) {
-      const file = fileMap.get(cue.fileName);
+      let file = fileMap.get(cue.fileName);
+      if (!file && cue.remoteUrl) {
+        try {
+          const res = await fetch(`${import.meta.env.BASE_URL}${cue.remoteUrl}`);
+          if (res.ok) {
+            const blob = await res.blob();
+            file = new File([blob], cue.fileName, { type: blob.type || 'audio/mpeg' });
+            setFileMap(prev => {
+              const next = new Map(prev);
+              next.set(cue.fileName, file);
+              return next;
+            });
+          }
+        } catch (e) {
+          console.error("Failed to fetch remote audio:", cue.remoteUrl, e);
+        }
+      }
       if (!file) {
         alert("Audio file not found in memory. Please re-import or reload workspace.");
         return;
@@ -404,6 +442,16 @@ export default function App() {
     }
   };
 
+  const handleClearBoard = () => {
+    if (cues.length === 0 || window.confirm("Clear all sounds and start an empty board?")) {
+      handleStopAll();
+      setCues([]);
+      setScenes(['default']);
+      setFileMap(new Map());
+      setSelectedMixerTrackId(null);
+    }
+  };
+
   return (
     <div className="app-container">
       <Header 
@@ -411,6 +459,7 @@ export default function App() {
         onImportAudio={handleImportAudio}
         onSave={handleSaveProject}
         onLoad={handleLoadProject}
+        onClear={handleClearBoard}
         globalFadeTime={globalFadeTime}
         setGlobalFadeTime={setGlobalFadeTime}
         onFadeAll={handleFadeAll}
